@@ -16,6 +16,13 @@ import * as storage from "./storage.js";
 import { SETUP_WATCHED_KEYS, loadSetupState, buildSetupSteps } from "./setup-steps.js";
 import { makeDraggable } from "./overlay-manifest.js";
 
+// A failed message to background.js may mean the extension was updated and
+// this tab cut off from it - content.js's noteSendError() decides, and
+// shows the "reload this page" banner if so.
+function noteSendError(err) {
+  globalThis.fscNoteSendError?.(err);
+}
+
 const MAX_Z_INDEX = 2147483647;
 
 const STYLE = `
@@ -166,7 +173,7 @@ function stepItem(step) {
             step.tab
               ? node("button", {
                   text: `Open ${step.tabLabel} tab`,
-                  onclick: () => browser.runtime.sendMessage({ type: "fsc-open-dashboard", tab: step.tab }).catch(() => {}),
+                  onclick: () => browser.runtime.sendMessage({ type: "fsc-open-dashboard", tab: step.tab }).catch(noteSendError),
                 })
               : null,
           ]),

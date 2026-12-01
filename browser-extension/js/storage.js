@@ -266,8 +266,19 @@ export async function saveAssemblyPlans(assemblyPlans) {
 // { buildName: [[kind, itemName, qty], ...] } - saved "Plan a Build" entry
 // lists, so multiple builds can be tracked and switched between
 // independently.
+//
+// Every build is named when it's made (tab-plan.js's newBuild()). Before
+// 4.4.6 the dashboard made an empty, unnamed "Build 1" on its own whenever
+// there were no builds - those are left out here, so they stop showing up
+// in the build lists (and are gone for good the next time builds are saved).
+// A build with no name but with items in it is kept, shown as "Build N".
 export async function loadBuilds() {
-  return getKey(KEYS.builds, {});
+  const builds = await getKey(KEYS.builds, {});
+  const labels = await getKey(KEYS.buildLabels, {});
+  for (const [name, entries] of Object.entries(builds)) {
+    if (!labels[name] && (!Array.isArray(entries) || entries.length === 0)) delete builds[name];
+  }
+  return builds;
 }
 
 export async function saveBuilds(builds) {

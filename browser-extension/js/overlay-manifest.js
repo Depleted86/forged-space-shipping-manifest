@@ -28,6 +28,13 @@ import * as storage from "./storage.js";
 import { formatHours } from "./dom-helpers.js";
 import { blueprintShipClasses, inShipClass, shipClassLabel, groupBlueprintNames, blueprintImportHint, blueprintOptionLabel, sortBlueprintNamesBySkill, markRequirements, assemblyHoursWith, assemblersFor } from "./calc-engine.js";
 
+// A failed message to background.js may mean the extension was updated and
+// this tab cut off from it - content.js's noteSendError() decides, and
+// shows the "reload this page" banner if so.
+function noteSendError(err) {
+  globalThis.fscNoteSendError?.(err);
+}
+
 const MAX_Z_INDEX = 2147483647; // largest valid CSS z-index - guarantees this paints above anything the game's own page sets, regardless of its own stacking contexts
 
 // Only needed for the Refined section's per-material ore `<select>`
@@ -710,7 +717,7 @@ function buildPanel() {
   dashboardBtn.title = "Open the full dashboard in a new tab";
   dashboardBtn.addEventListener("click", (e) => {
     e.stopPropagation();
-    browser.runtime.sendMessage({ type: "fsc-open-dashboard" }).catch(() => {});
+    browser.runtime.sendMessage({ type: "fsc-open-dashboard" }).catch(noteSendError);
   });
   const closeBtn = document.createElement("button");
   closeBtn.type = "button";
@@ -760,7 +767,7 @@ function buildPanel() {
     // rather than a second copy living here. The storage.onChanged listener
     // above picks up the resulting manifestToMineData/manifestSelection
     // writes and refreshes this panel once background.js is done.
-    browser.runtime.sendMessage({ type: "fsc-switch-manifest-selection", selection: { type, name } }).catch(() => {});
+    browser.runtime.sendMessage({ type: "fsc-switch-manifest-selection", selection: { type, name } }).catch(noteSendError);
   });
   selectionInfoEl = document.createElement("span");
   selectionInfoEl.className = "fsc-info-icon";
@@ -782,7 +789,7 @@ function buildPanel() {
   refreshBtn.setAttribute("aria-label", "Refresh farm plan");
   refreshBtn.addEventListener("click", (e) => {
     e.stopPropagation();
-    browser.runtime.sendMessage({ type: "fsc-refresh-manifest-selection" }).catch(() => {});
+    browser.runtime.sendMessage({ type: "fsc-refresh-manifest-selection" }).catch(noteSendError);
   });
 
   trackBtn = makeTrackButton(() => manifestSelection);
@@ -811,7 +818,7 @@ function buildPanel() {
     const type = raw.slice(0, sep);
     const name = raw.slice(sep + 1);
     if (manifestCorpSelection && manifestCorpSelection.type === type && manifestCorpSelection.name === name) return;
-    browser.runtime.sendMessage({ type: "fsc-switch-manifest-corp-selection", selection: { type, name } }).catch(() => {});
+    browser.runtime.sendMessage({ type: "fsc-switch-manifest-corp-selection", selection: { type, name } }).catch(noteSendError);
   });
   corpSelectionInfoEl = document.createElement("span");
   corpSelectionInfoEl.className = "fsc-info-icon";
@@ -827,7 +834,7 @@ function buildPanel() {
   corpRefreshBtn.setAttribute("aria-label", "Refresh corp farm plan");
   corpRefreshBtn.addEventListener("click", (e) => {
     e.stopPropagation();
-    browser.runtime.sendMessage({ type: "fsc-refresh-manifest-corp-selection" }).catch(() => {});
+    browser.runtime.sendMessage({ type: "fsc-refresh-manifest-corp-selection" }).catch(noteSendError);
   });
 
   corpTrackBtn = makeTrackButton(() => manifestCorpSelection);
@@ -932,10 +939,10 @@ function makeClassFilter(id, view) {
     // filtered by class, so it stays.
     if (view === "personal" && manifestSelection?.type === "blueprint") {
       manifestSelection = null;
-      browser.runtime.sendMessage({ type: "fsc-switch-manifest-selection", selection: null }).catch(() => {});
+      browser.runtime.sendMessage({ type: "fsc-switch-manifest-selection", selection: null }).catch(noteSendError);
     } else if (view === "corp" && manifestCorpSelection?.type === "blueprint") {
       manifestCorpSelection = null;
-      browser.runtime.sendMessage({ type: "fsc-switch-manifest-corp-selection", selection: null }).catch(() => {});
+      browser.runtime.sendMessage({ type: "fsc-switch-manifest-corp-selection", selection: null }).catch(noteSendError);
     }
     refreshSelectionSelector();
     refreshCorpSelectionSelector();
@@ -1446,7 +1453,7 @@ function renderRefinedRow(item, oreName, editable) {
   select.addEventListener("click", (e) => e.stopPropagation());
   select.addEventListener("mousedown", (e) => e.stopPropagation());
   select.addEventListener("change", () => {
-    browser.runtime.sendMessage({ type: "fsc-set-manifest-ore-choice", materialName: item.name, oreName: select.value }).catch(() => {});
+    browser.runtime.sendMessage({ type: "fsc-set-manifest-ore-choice", materialName: item.name, oreName: select.value }).catch(noteSendError);
   });
 
   row.append(label, select);
@@ -1495,7 +1502,7 @@ function renderModeSelect(itemName, mode) {
   select.addEventListener("click", (e) => e.stopPropagation());
   select.addEventListener("mousedown", (e) => e.stopPropagation());
   select.addEventListener("change", () => {
-    browser.runtime.sendMessage({ type: "fsc-set-item-acquisition-mode", itemName, mode: select.value }).catch(() => {});
+    browser.runtime.sendMessage({ type: "fsc-set-item-acquisition-mode", itemName, mode: select.value }).catch(noteSendError);
   });
   return select;
 }

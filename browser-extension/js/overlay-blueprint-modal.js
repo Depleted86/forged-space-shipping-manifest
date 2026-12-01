@@ -255,8 +255,8 @@ function refreshAddToPlanBlueprintOptions() {
 }
 
 function buildAddToPlanSection() {
-  if (!activeBuildName) {
-    return el("div", {}, [el("div", { class: "fsc-hint", text: "No active build - open the dashboard's Plan a Build tab to create/select one first." })]);
+  if (!activeBuildName || !builds[activeBuildName]) {
+    return el("div", {}, [el("div", { class: "fsc-hint", text: "No build yet - open the dashboard's Plan a Build tab and click \"New Build...\" to make one first." })]);
   }
 
   const status = el("div", { class: "fsc-status" });

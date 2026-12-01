@@ -22,9 +22,9 @@ export function initPlanTab(app, container) {
   let planSourceSelects = {}; // itemName -> <select> element (material source choice)
 
   // ============================ Build selector ============================
-  // There's deliberately no "(unsaved plan)" option anymore - Build 1 is
-  // always the fallback (see ensureBuildOneAndLoad() below), so the
-  // dropdown only ever lists real, saved builds.
+  // Lists only real, saved builds. With none yet the dropdown is empty and
+  // nothing is selected (see showNoBuild() below) - a build only exists once
+  // the player has made and named one.
   const buildSelectLabel = el("label", { for: "plan-build-select", class: "visually-hidden", text: "Active build" });
   const buildSelect = el("select", { id: "plan-build-select" });
   const buildStatus = el("div", { class: "status-text" });
@@ -39,6 +39,7 @@ export function initPlanTab(app, container) {
 
   function refreshBuildCombo() {
     clear(buildSelect);
+    if (Object.keys(app.builds).length === 0) buildSelect.appendChild(el("option", { value: "", text: "(no builds yet)" }));
     for (const name of Object.keys(app.builds).sort((a, b) => Number(a) - Number(b))) {
       buildSelect.appendChild(el("option", { value: name, text: buildLabel(name), selected: name === app.activeBuildName ? "" : undefined }));
     }
@@ -52,25 +53,39 @@ export function initPlanTab(app, container) {
     return String(n);
   }
 
-  // Lets the player give the active build a custom, memorable name (e.g.
-  // "Outpost Run") instead of the auto-assigned "Build N" - so a repeatable
-  // custom order can actually be identified/found again later, on both this
-  // dropdown and the in-page Manifest overlay's own selector (js/overlay-
-  // manifest.js) and the Corp tab's build dropdown (tab-corp.js), which all
-  // read the same app.buildLabels/storage.js buildLabels key. Purely
-  // cosmetic - the build's real storage key (`name`, the auto-numbered id)
-  // never changes, so activeBuildName/manifestSelection/nextBuildNumber's
-  // gap-reuse are all unaffected.
+  // Asks for a build's name until it gets a usable one: not blank, and not
+  // already used by another build (ignoring case), since the name is how the
+  // build is told apart here, in the Manifest overlay's selector (js/overlay-
+  // manifest.js) and on the Corp tab (tab-corp.js), which all read the same
+  // app.buildLabels/storage.js buildLabels key. Returns null if cancelled.
+  // The name is only a label - the build's storage key (`name` below, the
+  // auto-numbered id) never changes, so activeBuildName/manifestSelection/
+  // nextBuildNumber's gap-reuse are all unaffected.
+  function promptBuildName(message, current, ownId) {
+    let value = current;
+    for (;;) {
+      const input = prompt(message, value);
+      if (input === null) return null;
+      const trimmed = input.trim();
+      if (!trimmed) {
+        alert("A build needs a name.");
+      } else if (Object.keys(app.builds).some((id) => id !== ownId && buildLabel(id).toLowerCase() === trimmed.toLowerCase())) {
+        alert(`There's already a build called "${trimmed}".`);
+      } else {
+        return trimmed;
+      }
+      value = trimmed;
+    }
+  }
+
   async function renameBuild() {
     if (!app.activeBuildName) return;
-    const current = app.buildLabels[app.activeBuildName] || "";
-    const input = prompt(`Rename "${buildLabel(app.activeBuildName)}" to:`, current);
-    if (input === null) return; // cancelled
-    const trimmed = input.trim();
-    if (trimmed) app.buildLabels[app.activeBuildName] = trimmed;
-    else delete app.buildLabels[app.activeBuildName]; // blank clears back to "Build N"
+    const label = promptBuildName(`Rename "${buildLabel(app.activeBuildName)}" to:`, app.buildLabels[app.activeBuildName] || "", app.activeBuildName);
+    if (label === null) return;
+    app.buildLabels[app.activeBuildName] = label;
     await storage.saveBuildLabels(app.buildLabels);
     refreshBuildCombo();
+    buildStatus.textContent = `Editing build "${label}" - changes save automatically.`;
   }
 
   async function saveActiveBuild() {
@@ -79,12 +94,27 @@ export function initPlanTab(app, container) {
     await storage.saveBuilds(app.builds);
   }
 
+  // Returns true if a build was made (false if the name prompt was cancelled).
+  // The label is saved before the build itself, so storage.js's loadBuilds()
+  // never sees it as an empty unnamed leftover and drops it.
   async function newBuild() {
+    const label = promptBuildName("Name the new build:", "", null);
+    if (label === null) return false;
     const name = nextBuildNumber();
+    app.buildLabels[name] = label;
+    await storage.saveBuildLabels(app.buildLabels);
     app.builds[name] = [];
     await storage.saveBuilds(app.builds);
     refreshBuildCombo();
     await loadBuild(name);
+    return true;
+  }
+
+  // Adding to the plan with no build yet starts one (asking for its name)
+  // rather than dropping the item. False if the player cancelled.
+  async function ensureActiveBuild() {
+    if (app.activeBuildName && app.builds[app.activeBuildName]) return true;
+    return newBuild();
   }
 
   // ore_choices and item_acquisition_mode (both in app.settings, keyed by
@@ -171,10 +201,7 @@ export function initPlanTab(app, container) {
     await storage.saveBuilds(app.builds);
     await pruneStaleItemSettings();
     await cleanupBuildTrackingData(name);
-    // Falls back to Build 1 (recreated fresh if it was the one just
-    // deleted) rather than landing in the old "(unsaved plan)" state -
-    // there's always a build selected now, never a generic placeholder.
-    await ensureBuildOneAndLoad();
+    await loadFirstBuildOrNone();
   }
 
   async function markBuildComplete() {
@@ -186,8 +213,7 @@ export function initPlanTab(app, container) {
     delete app.builds[name];
     await storage.saveBuilds(app.builds);
     await pruneStaleItemSettings();
-    // Same fallback as deleteBuild() - see the comment there.
-    await ensureBuildOneAndLoad();
+    await loadFirstBuildOrNone();
   }
 
   async function loadBuild(name) {
@@ -216,17 +242,36 @@ export function initPlanTab(app, container) {
     }
   }
 
-  // Ensures "Build 1" exists (creating it fresh if this is the very first
-  // use, or if it was deleted/completed) and loads it - the fallback home
-  // base now that there's no more generic "(unsaved plan)" state to fall
-  // back to.
-  async function ensureBuildOneAndLoad() {
-    if (!app.builds["1"]) {
-      app.builds["1"] = [];
-      await storage.saveBuilds(app.builds);
-    }
+  // After a delete/complete, or at start-up with nothing valid persisted:
+  // opens the lowest-numbered remaining build, or shows the empty state if
+  // there are none. Never makes a build on its own - an unnamed empty
+  // "Build 1" used to appear here and show up in every build list.
+  async function loadFirstBuildOrNone() {
     refreshBuildCombo();
-    await loadBuild("1");
+    const first = Object.keys(app.builds).sort((a, b) => Number(a) - Number(b))[0];
+    if (first) await loadBuild(first);
+    else await showNoBuild();
+  }
+
+  // No builds at all: nothing selected, an empty plan, and the dashboard's
+  // toMineData invalidated so nothing keeps showing a removed build's plan.
+  async function showNoBuild() {
+    app.activeBuildName = null;
+    await storage.saveActiveBuildName(null);
+    planEntries = [];
+    refreshBuildCombo();
+    buildStatus.textContent = 'No builds yet - click "New Build..." to make one, or just add a blueprint below and you\'ll be asked to name it.';
+    renderEntriesList();
+    clear(sourcesContainer);
+    planSourceSelects = {};
+    app.planBaseRequirements = {};
+    app.planRequirements = {};
+    clear(resultMatTbody);
+    clear(resultOreTbody);
+    summaryText.textContent = "";
+    missingAssemblyWarning.textContent = "";
+    app.lastPlanResult = null;
+    await storage.saveToMineData({ available: false });
   }
 
   buildSelect.addEventListener("change", () => {
@@ -281,6 +326,7 @@ export function initPlanTab(app, container) {
       alert("Choose a blueprint and enter a positive quantity.");
       return;
     }
+    if (!(await ensureActiveBuild())) return;
     planEntries.push(["blueprint", name, qty]);
     renderEntriesList();
     await saveActiveBuild();
@@ -312,6 +358,7 @@ export function initPlanTab(app, container) {
       alert("Enter an item name and a positive quantity.");
       return;
     }
+    if (!(await ensureActiveBuild())) return;
     planEntries.push(["material", name, qty]);
     renderEntriesList();
     await saveActiveBuild();
@@ -350,6 +397,7 @@ export function initPlanTab(app, container) {
   }
 
   async function clearPlan() {
+    if (!app.activeBuildName) return;
     if (planEntries.length > 0 && !confirm(`Clear all ${planEntries.length} item(s) from build "${buildLabel(app.activeBuildName)}"? This cannot be undone.`)) return;
     planEntries = [];
     renderEntriesList();
@@ -812,8 +860,8 @@ export function initPlanTab(app, container) {
 
   // Restore whatever build was active last session (persisted so
   // background.js can also recalculate it headlessly - see storage.js),
-  // or fall back to Build 1 if there's no valid persisted selection (first
-  // ever use, or the persisted build no longer exists). Fire-and-forget:
+  // or the first remaining build / the empty state if there's no valid
+  // persisted selection (first ever use, or that build is gone). Fire-and-forget:
   // initPlanTab() itself isn't async, same pattern as dashboard.js's
   // bootstrap().
   (async () => {
@@ -821,7 +869,7 @@ export function initPlanTab(app, container) {
     if (persisted && app.builds[persisted]) {
       await loadBuild(persisted);
     } else {
-      await ensureBuildOneAndLoad();
+      await loadFirstBuildOrNone();
     }
   })();
 

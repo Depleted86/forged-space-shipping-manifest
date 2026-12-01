@@ -254,7 +254,7 @@ function checkCorpStore() {
   browser.runtime
     .sendMessage({ type: "fsc-corp-store-scrape", items })
     .then(() => { lastCorpSnapshot = snapshot; })
-    .catch(() => {});
+    .catch(noteSendError);
 }
 
 // Same bounded-polling approach as elsewhere in this project - a plain
@@ -307,7 +307,7 @@ function checkStorage() {
   browser.runtime
     .sendMessage({ type: "fsc-storage-scrape", items, complete })
     .then(() => { lastStorageSnapshot = snapshot; })
-    .catch(() => {});
+    .catch(noteSendError);
 }
 
 // Assembly Facility > Configure Production: the list of plans the player
@@ -461,7 +461,7 @@ function checkAssemblerBoost() {
   browser.runtime
     .sendMessage({ type: "fsc-assembler-boost", discount })
     .then(() => { lastAssemblerBoostSnapshot = discount; })
-    .catch(() => {});
+    .catch(noteSendError);
 }
 
 function checkAssemblerPlans() {
@@ -483,7 +483,7 @@ function checkAssemblerPlans() {
   browser.runtime
     .sendMessage({ type: "fsc-assembler-scrape", items })
     .then(() => { lastAssemblerSnapshot = snapshot; })
-    .catch(() => {});
+    .catch(noteSendError);
 }
 
 // Galactic Exchange > Assembler Plans (All Plans / Captain Level / R&D
@@ -557,7 +557,7 @@ function checkExchangePlans() {
   browser.runtime
     .sendMessage({ type: "fsc-exchange-plans-scrape", items })
     .then(() => { lastExchangePlansSnapshot = snapshot; })
-    .catch(() => {});
+    .catch(noteSendError);
 }
 
 // Molecular Assembler Office (Promenade > Assembly), which replaced the
@@ -606,7 +606,7 @@ function checkAssemblerOffice() {
   browser.runtime
     .sendMessage({ type: "fsc-assembler-rates-scrape", items })
     .then(() => { lastAssemblerOfficeSnapshot = snapshot; })
-    .catch(() => {});
+    .catch(noteSendError);
 }
 
 // Vulcan Ordnance Works (Promenade): three bays - Missile Plans and Turret
@@ -774,7 +774,7 @@ function checkVulcanStore() {
   browser.runtime
     .sendMessage({ type: "fsc-vulcan-plans-scrape", items })
     .then(() => { lastVulcanPlansSnapshot = snapshot; })
-    .catch(() => {});
+    .catch(noteSendError);
 }
 
 // R&D Office (Research and Development Office), Research plans tab: a card
@@ -855,7 +855,7 @@ function checkResearchPlans() {
   browser.runtime
     .sendMessage({ type: "fsc-research-scrape", plans })
     .then(() => { lastResearchSnapshot = snapshot; })
-    .catch(() => {});
+    .catch(noteSendError);
 }
 
 // Blueprint Store (Promenade > Blueprint Store): a list of every blueprint
@@ -1213,7 +1213,7 @@ function checkBlueprintStore() {
       lastRecipeNotice = notice;
       showToast(RECIPE_NOTICES[result.recipeStatus](result.blueprint));
     })
-    .catch(() => {});
+    .catch(noteSendError);
 }
 
 // What the open blueprint's materials turned out to be against what was
@@ -1399,7 +1399,7 @@ function checkSkills() {
   browser.runtime
     .sendMessage({ type: "fsc-skills-scrape", manufacturing, engineering, captain, holds })
     .then(() => { lastSkillsSnapshot = snapshot; })
-    .catch(() => {});
+    .catch(noteSendError);
 }
 
 // Information Center, redesigned 2026-11: one window (.inf) whose header
@@ -1548,7 +1548,7 @@ function checkHarvesters() {
   browser.runtime
     .sendMessage({ type: "fsc-harvesters-scrape", harvesters: scraped.harvesters, limit: scraped.limit })
     .then(() => { lastHarvesterSnapshot = snapshot; })
-    .catch(() => {});
+    .catch(noteSendError);
 }
 
 // Information Center > Assemblers: the Molecular Assembler Registry - a
@@ -1643,7 +1643,7 @@ function checkAssemblerRegistry() {
   browser.runtime
     .sendMessage({ type: "fsc-assembler-registry-scrape", counts: scraped.counts })
     .then(() => { lastAssemblerRegistrySnapshot = snapshot; })
-    .catch(() => {});
+    .catch(noteSendError);
 }
 
 // Information Center > Refining: every refining job not yet collected, at
@@ -1735,7 +1735,7 @@ function checkRefining() {
   browser.runtime
     .sendMessage({ type: "fsc-refining-scrape", jobs: scraped.jobs })
     .then(() => { lastRefiningSnapshot = snapshot; })
-    .catch(() => {});
+    .catch(noteSendError);
 }
 
 // Refining Center (a station service): the bays of one refinery at a time
@@ -1807,7 +1807,7 @@ function checkRefiningCenter() {
     browser.runtime
       .sendMessage({ type: "fsc-storage-scrape", items, complete: false })
       .then(() => { lastRefiningOresSnapshot = oresSnapshot; })
-      .catch(() => {});
+      .catch(noteSendError);
   }
 
   const scraped = scrapeRefineryBays(panel);
@@ -1820,7 +1820,7 @@ function checkRefiningCenter() {
   browser.runtime
     .sendMessage({ type: "fsc-refinery-bays", refinery: scraped.refinery, jobs: scraped.jobs })
     .then(() => { lastRefineryBaysSnapshot = snapshot; })
-    .catch(() => {});
+    .catch(noteSendError);
 }
 
 // Systems Lexicon: a static reference/help panel ("Quick reference guide
@@ -1902,7 +1902,7 @@ function checkLexiconPlanets() {
   browser.runtime
     .sendMessage({ type: "fsc-lexicon-planets-scrape", planetTypes: items })
     .then(() => { lastLexiconPlanetsSnapshot = snapshot; })
-    .catch(() => {});
+    .catch(noteSendError);
 }
 
 const pollIntervalIds = [
@@ -1942,14 +1942,47 @@ const pollIntervalIds = [
 // within ~2s of any page load. getURL() IS in that accessible set, and
 // throws once this context is actually dead, which is the real signal
 // wanted here.
+//
+// getURL() alone isn't enough on Chrome/Edge: there it keeps working after
+// an update cuts this script off (it's worked out locally, never asking the
+// extension), so a Chrome tab open across the 4.4.5 store update kept a
+// frozen overlay whose dropdown did nothing. Chromium DOES clear
+// chrome.runtime.id in that case, so it's checked too - but only when it
+// had a value when this script started, so a browser that never exposes it
+// to content scripts (the Firefox trap above) never trips it. And any
+// message to background.js failing with "Extension context invalidated"
+// (noteSendError() below) counts as well.
+const startRuntimeId = globalThis.chrome?.runtime?.id;
+let contextLost = false;
 function isExtensionContextValid() {
+  if (contextLost) return false;
   try {
     browser.runtime.getURL("");
-    return true;
   } catch {
     return false;
   }
+  if (startRuntimeId && !globalThis.chrome?.runtime?.id) return false;
+  return true;
 }
+
+// The overlay modules (js/overlay-*.js) run in this same content-script
+// world, so they reach this through globalThis from their sendMessage
+// .catch()es - a failed send is often the first sign the extension was
+// updated, especially right after the player picks something.
+function noteSendError(err) {
+  if (/context invalidated/i.test(String(err?.message || err))) {
+    contextLost = true;
+    handleContextLost();
+  }
+}
+globalThis.fscNoteSendError = noteSendError;
+
+// Marks which copy of this script owns the page. Firefox injects the new
+// version into tabs that are already open when the extension updates, so
+// an old copy that notices it was cut off must leave the new copy's
+// overlay alone (both use the same host IDs) and not ask for a reload.
+const instanceToken = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+document.documentElement.dataset.fscInstance = instanceToken;
 
 let watchdogIntervalId = null;
 
@@ -1963,7 +1996,88 @@ function teardown() {
   if (watchdogIntervalId) clearInterval(watchdogIntervalId);
   document.getElementById("fsc-manifest-overlay-host")?.remove();
   document.getElementById("fsc-blueprint-modal-host")?.remove();
+  document.getElementById("fsc-setup-panel-host")?.remove();
   document.getElementById("fsc-toast-host")?.remove();
+}
+
+let contextLostHandled = false;
+// Cut off from the extension (updated, reloaded, turned off or removed)
+// while this tab stayed open. Stops everything, takes the overlay down so
+// it can't show a frozen plan, and asks for a page reload, which loads the
+// current version (or nothing, if it was removed). Skipped when a newer
+// copy has already taken over this page (Firefox, see instanceToken).
+function handleContextLost() {
+  if (contextLostHandled) return;
+  contextLostHandled = true;
+  if (document.documentElement.dataset.fscInstance !== instanceToken) {
+    for (const id of pollIntervalIds) clearInterval(id);
+    if (watchdogIntervalId) clearInterval(watchdogIntervalId);
+    return;
+  }
+  teardown();
+  showReloadBanner();
+}
+
+// Plain DOM only - nothing from the extension's own files, which this cut-off
+// copy can no longer load.
+function showReloadBanner() {
+  if (document.getElementById("fsc-reload-host")) return;
+  const host = document.createElement("div");
+  host.id = "fsc-reload-host";
+  const shadow = host.attachShadow({ mode: "open" });
+  const style = document.createElement("style");
+  style.textContent = `
+    :host { all: initial; }
+    .fsc-reload {
+      position: fixed;
+      top: 16px;
+      left: 50%;
+      z-index: 2147483647;
+      transform: translateX(-50%);
+      max-width: calc(100vw - 32px);
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 10px 12px 10px 16px;
+      background: #0f172a;
+      color: #e2e8f0;
+      border: 1px solid #22d3ee;
+      border-radius: 8px;
+      box-shadow: 0 8px 32px rgba(0, 0, 0, 0.5);
+      font: 600 13px system-ui, -apple-system, "Segoe UI", sans-serif;
+    }
+    button {
+      font: inherit;
+      border-radius: 6px;
+      cursor: pointer;
+      padding: 4px 12px;
+    }
+    .fsc-reload-go { background: #22d3ee; color: #0f172a; border: 1px solid #22d3ee; }
+    .fsc-reload-go:hover { background: #67e8f9; }
+    .fsc-reload-close { background: transparent; color: #94a3b8; border: 1px solid transparent; padding: 4px 8px; }
+    .fsc-reload-close:hover { color: #e2e8f0; }
+    button:focus-visible { outline: 2px solid #67e8f9; outline-offset: 2px; }
+  `;
+  const box = document.createElement("div");
+  box.className = "fsc-reload";
+  box.setAttribute("role", "alert");
+  const text = document.createElement("span");
+  text.textContent = "Forged Space Shipping Manifest was updated. Reload this page to keep using it.";
+  const go = document.createElement("button");
+  go.type = "button";
+  go.className = "fsc-reload-go";
+  go.textContent = "Reload page";
+  go.addEventListener("click", () => location.reload());
+  const close = document.createElement("button");
+  close.type = "button";
+  close.className = "fsc-reload-close";
+  close.textContent = "✕";
+  close.title = "Dismiss";
+  close.setAttribute("aria-label", "Dismiss");
+  close.addEventListener("click", () => host.remove());
+  box.append(text, go, close);
+  shadow.append(style, box);
+  document.documentElement.appendChild(host);
 }
 
 // On its own short interval rather than folded into the scrape polls above,
@@ -1971,7 +2085,7 @@ function teardown() {
 // Store/Assembler Plans screens open (those three all early-return before
 // ever touching browser.runtime otherwise, so they'd never notice).
 watchdogIntervalId = setInterval(() => {
-  if (!isExtensionContextValid()) teardown();
+  if (!isExtensionContextValid()) handleContextLost();
 }, 2000);
 
 // Builds the overlay's Shadow DOM host + the always-visible edge handle
