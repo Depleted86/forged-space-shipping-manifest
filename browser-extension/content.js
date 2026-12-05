@@ -1072,11 +1072,149 @@ function scrapeNewBlueprintStore(found) {
   return list.length || detail ? { list, detail, storeName: found.title, storeCategory: found.category, storeType: null, materialsShown, detailStale } : null;
 }
 
+// The redesigned module stores (5 Dec 2026, first seen as Kriton Blueprints,
+// the game's ".kri" window): no list of names any more - a catalogue grid,
+// tiers down (Basic ... Sovereign, each row header "Frigate+" / "Eng 1") and
+// module types across (column headers Armour, Hull, Shield regen, Cargo,
+// Cabins, Thrusters). A cell shows only the art, the bonus ("+50"), a
+// rounded price ("1.7M") and "×1" when owned; the picked one (aria-pressed)
+// is spelled out in the sheet beside it with its name, figures, materials
+// and exact price.
+function moduleCatalogueStorePanel() {
+  for (const ttl of document.querySelectorAll("[data-panel-open] .hdr .ttl")) {
+    const title = ttl.textContent.trim();
+    const panel = ttl.closest("[data-panel-open]");
+    if (!isBlueprintStoreTitle(title) || !panel.querySelector(".matrix")) continue;
+    // "Athos · Tanari · ship module blueprints" -> "Ship Module", the
+    // category the old store's subtitle gave.
+    const sub = (ttl.parentElement.querySelector(".sub")?.textContent || "").split("·").pop().trim();
+    const cat = sub.match(/^(.*?)\s+blueprints$/i);
+    const category = cat ? cat[1].replace(/\b\w/g, (c) => c.toUpperCase()) : null;
+    return { panel, title, category };
+  }
+  return null;
+}
+
+// A cell's blueprint name is "<tier> <module> Blueprint", the module coming
+// from its column (the names the old store listed, e.g. "Basic Armor Plating
+// Blueprint"), and its type the old store's filter name, so blueprints saved
+// from either layout group together.
+const MODULE_COLUMNS = {
+  armour: ["Armor Plating", "🛡️ Armor Plating"],
+  armor: ["Armor Plating", "🛡️ Armor Plating"],
+  hull: ["Hull Reinforcement", "⚓ Hull Reinforcement"],
+  "shield regen": ["Shield Regenerator", "⚡ Shield Regenerators"],
+  cargo: ["Cargo Bay Extension", "📦 Cargo Bay Extensions"],
+  cabins: ["Passenger Cabin", "👥 Passenger Cabins"],
+  thrusters: ["Thruster Enhancement", "🏎️ Thruster Enhancements"],
+};
+
+function textNodesOf(el) {
+  return el ? [...el.childNodes].filter((n) => n.nodeType === Node.TEXT_NODE).map((n) => n.textContent).join("").trim() : "";
+}
+
+function scrapeModuleCatalogueStore(found) {
+  const panel = found.panel;
+  const matrix = panel.querySelector(".matrix");
+  const columns = [...matrix.querySelectorAll(".colh")].map((c) => c.textContent.trim().toLowerCase());
+  const cells = []; // {tier, column, shipClass, engReq, cell}
+  let row = null;
+  for (const child of matrix.children) {
+    if (child.classList.contains("rowh")) {
+      const spans = [...child.querySelectorAll("span")].map((s) => s.textContent.trim());
+      const eng = spans.map((t) => t.match(/^Eng\s*(\d+)$/i)).find(Boolean);
+      const cls = spans.map((t) => t.match(/^([A-Za-z ]+?)\+?$/)).find((m) => m && !/^Eng\b/i.test(m[0]));
+      row = { tier: child.querySelector("b")?.textContent.trim(), shipClass: cls ? cls[1].trim() : null, engReq: eng ? parseInt(eng[1], 10) : null, col: 0 };
+    } else if (row && child.classList.contains("cell")) {
+      if (!child.classList.contains("empty")) cells.push({ tier: row.tier, column: columns[row.col], shipClass: row.shipClass, engReq: row.engReq, cell: child });
+      row.col++;
+    }
+  }
+
+  // The sheet: the picked blueprint in full.
+  const sheet = panel.querySelector(".sheet");
+  const sheetName = sheet?.querySelector(".shn h3 span")?.textContent.replace(/\s+/g, " ").trim() || null;
+  const figure = (label) => [...(sheet?.querySelectorAll(".fg") || [])].find((f) => label.test(f.querySelector(".l")?.textContent.trim() || ""))?.querySelector(".v")?.textContent.trim() || "";
+  const man = sheet?.querySelector(".man");
+  const materialsShown = !!man;
+  const buy = sheet?.querySelector(".buy");
+  const exactPrice = parseCredits(textNodesOf(buy?.querySelector(".pr")));
+  const exactBase = parseInt((buy?.querySelector(".pr s")?.textContent || "").replace(/[^\d]/g, ""), 10);
+  const exactDiscount = (buy?.querySelector(".sub2")?.textContent || "").match(/(\d+)%\s*off/i);
+  const usesMatch = (buy?.querySelector(".sub2")?.textContent || "").match(/gives\s+(\d+)\s+builds?/i);
+
+  const picked = cells.find((c) => c.cell.getAttribute("aria-pressed") === "true");
+  const nameFor = (c) => {
+    const mod = MODULE_COLUMNS[c.column];
+    return mod && c.tier ? `${c.tier} ${mod[0]} Blueprint` : null;
+  };
+  // If the picked cell's worked-out name isn't the sheet's, the columns have
+  // changed under us: only the picked one (named by the sheet) is trusted.
+  const namesTrusted = !picked || !sheetName || nameFor(picked) === sheetName;
+
+  const list = [];
+  for (const c of cells) {
+    const isPicked = c === picked;
+    const name = isPicked && sheetName ? sheetName : namesTrusted ? nameFor(c) : null;
+    if (!name) continue;
+    const owned = (c.cell.querySelector(".ownb")?.textContent || "").match(/(\d+)/);
+    const entry = {
+      name,
+      owned: !!owned,
+      copies: owned ? parseInt(owned[1], 10) : 0,
+      shipClass: c.shipClass,
+      buildLimit: isPicked && usesMatch ? parseInt(usesMatch[1], 10) : null,
+      engReq: c.engReq,
+      storeType: MODULE_COLUMNS[c.column]?.[1] || null,
+    };
+    // Only the sheet shows the exact price; a cell's "1.7M" is rounded, so
+    // the other cells leave the saved price alone (no price fields at all).
+    if (isPicked && exactPrice != null) {
+      entry.price = exactPrice;
+      entry.basePrice = Number.isNaN(exactBase) ? exactPrice : exactBase;
+      entry.discountPct = exactDiscount ? parseInt(exactDiscount[1], 10) : 0;
+    }
+    list.push(entry);
+  }
+
+  let detail = null;
+  if (sheetName && man && picked) {
+    const requirements = {};
+    for (const mat of man.querySelectorAll(".mat")) {
+      const itemName = mat.querySelector(".nm")?.textContent.trim();
+      const qty = parseFloat(textNodesOf(mat.querySelector(".need")).replace(/[^\d.]/g, ""));
+      if (itemName && !Number.isNaN(qty)) requirements[itemName] = qty;
+    }
+    // "Materials · 5 materials": a row that didn't read leaves it short.
+    const expected = parseInt(((man.querySelector(".mh .r")?.textContent || "").match(/(\d+)\s+materials?/i) || [])[1], 10);
+    const complete = Number.isNaN(expected) || Object.keys(requirements).length === expected;
+    const total = (label) => parseCredits([...man.querySelectorAll(".tot > span")].find((s) => label.test(s.textContent.trim()))?.querySelector("b")?.textContent || "");
+    const mfg = parseInt((figure(/^Manufacturing to build/i).match(/^(\d+)/) || [])[1], 10);
+    const eng = figure(/^Skill to fit/i).match(/Engineering\s+(\d+)/i);
+    if (complete) {
+      detail = {
+        name: sheetName,
+        requirements,
+        buildCost: total(/^Build cost/i),
+        guideValue: total(/^Guide value/i),
+        mfgSkill: Number.isNaN(mfg) ? null : mfg,
+        buildLimit: usesMatch ? parseInt(usesMatch[1], 10) : null,
+        levelReq: null,
+        engReq: eng ? parseInt(eng[1], 10) : null,
+        shipValue: null,
+      };
+    }
+  }
+  return list.length || detail ? { list, detail, storeName: found.title, storeCategory: found.category, storeType: null, materialsShown, detailStale: false } : null;
+}
+
 function scrapeBlueprintStore() {
   const vulcan = vulcanStore();
   if (vulcan) return scrapeVulcanLaunchers(vulcan);
   const redesigned = newBlueprintStorePanel();
   if (redesigned) return scrapeNewBlueprintStore(redesigned);
+  const catalogue = moduleCatalogueStorePanel();
+  if (catalogue) return scrapeModuleCatalogueStore(catalogue);
   const found = blueprintStorePanel();
   if (!found) return null;
   const panel = found.panel;
@@ -1186,7 +1324,7 @@ function blueprintStoreReadOk(scraped) {
 
 function checkBlueprintStore() {
   const scraped = scrapeBlueprintStore();
-  reportScreenRead("this blueprint store", !!scraped || !!blueprintStorePanel() || !!newBlueprintStorePanel() || vulcanLauncherBayOpen(), blueprintStoreReadOk(scraped));
+  reportScreenRead("this blueprint store", !!scraped || !!blueprintStorePanel() || !!newBlueprintStorePanel() || !!moduleCatalogueStorePanel() || vulcanLauncherBayOpen(), blueprintStoreReadOk(scraped));
   if (!scraped) {
     lastRecipeNotice = null;
     return;

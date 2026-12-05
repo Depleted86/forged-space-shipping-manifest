@@ -8,6 +8,7 @@ Copy/paste source for each version's AMO submission fields - "Release Notes" (pu
 
 - **"Reload this page" notice after an update.** When the extension updates while the game is open, the Manifest used to keep showing its last plan and stop responding (changing the selection did nothing) until the browser was restarted. It now closes and shows a notice with a Reload button instead.
 - **Builds need a name.** New Build asks for one (it can't be blank or match another build), and Rename can no longer clear it. There's no automatic empty "Build 1" anymore: with no builds the list is empty until you make one, and adding a blueprint then asks you to name a build. Old empty unnamed builds are removed.
+- **Works with the redesigned Kriton Blueprints store.** The new tier-by-type grid is read again: which module blueprints you own (and how many copies) for all 41, plus the picked one's materials, exact price, build cost, guide value and skills needed.
 
 ### Notes for reviewers (private)
 
@@ -15,6 +16,7 @@ Update to 4.4.5. No permission changes; still no network requests.
 
 - **Cut-off detection** (`content.js`): besides the existing `runtime.getURL()` check, the content script now also treats a cleared `chrome.runtime.id` (only if it was set at start) or a `sendMessage` rejection with "Extension context invalidated" as the extension being updated/removed. It then stops its timers, removes its own overlay elements, and shows a small banner (its own Shadow DOM host, plain DOM, no remote content) whose button calls `location.reload()`. A `data-fsc-instance` attribute on `<html>` lets an old copy see that a newer one already took over the tab (Firefox injects into open tabs on update) and leave it alone.
 - **Builds** (`js/tab-plan.js`, `js/storage.js`): dashboard-only changes to how builds are named and created. No new page reads.
+- **Kriton Blueprints, redesigned** (`content.js`, `scrapeModuleCatalogueStore()`): the module store's new catalogue grid has no names on its cells, so each is named from its row (tier) and column (module type) - e.g. "Basic Armor Plating Blueprint", the names the old layout listed - and checked against the picked blueprint's own name on the sheet beside it. Reads the "×N" owned badge, the row's class and Engineering level, and from the sheet the materials, totals and exact price (`textContent` only). Same existing `fsc-blueprint-store-scrape` message; `background.js` now keeps a saved price when a cell sends none (the grid only shows rounded prices). Read-only - no clicks or page changes.
 
 ## 4.4.5 (live on AMO and Chrome Web Store 2026-11-30; in review on Edge Add-ons)
 

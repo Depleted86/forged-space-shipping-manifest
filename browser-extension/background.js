@@ -559,9 +559,12 @@ async function handleBlueprintStoreScrape(list, detail, storeName, storeCategory
       shipClass: (item.classFromUse && blueprint.store?.shipClass) || item.shipClass || null,
       // Starship cards don't show a build limit; keep the detail panel's.
       buildLimit: item.buildLimit ?? blueprint.store?.buildLimit ?? null,
-      price: item.price ?? null,
-      basePrice: item.basePrice ?? null,
-      discountPct: item.discountPct || 0,
+      // The module catalogue (content.js's scrapeModuleCatalogueStore())
+      // only knows the exact price of the picked cell, so its other cells
+      // send no price fields at all - those keep the saved price.
+      price: item.price !== undefined ? item.price ?? null : blueprint.store?.price ?? null,
+      basePrice: item.basePrice !== undefined ? item.basePrice ?? null : blueprint.store?.basePrice ?? null,
+      discountPct: item.discountPct !== undefined ? item.discountPct || 0 : blueprint.store?.discountPct || 0,
       engReq: item.engReq ?? blueprint.store?.engReq ?? null,
       storeName: storeName || blueprint.store?.storeName || null,
       storeCategory: storeCategory || blueprint.store?.storeCategory || null,
