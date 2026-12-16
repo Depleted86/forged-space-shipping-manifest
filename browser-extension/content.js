@@ -977,6 +977,15 @@ function newBlueprintStorePanel() {
   return null;
 }
 
+// The list's card for the open blueprint. In the Blueprint Store's weapon
+// drawers the list says "Gauss Accelerator" but the sheet "Gauss Accelerator
+// Blueprint" (Reactors, for one, has the same name on both), so failing an
+// exact match that ending is ignored on both sides.
+function cardForDetail(list, detailName) {
+  const plain = (name) => name.replace(/\s+Blueprint$/i, "").trim().toLowerCase();
+  return list.find((card) => card.name === detailName) || list.find((card) => plain(card.name) === plain(detailName)) || null;
+}
+
 function scrapeNewBlueprintStore(found) {
   const panel = found.panel;
   const list = [];
@@ -1061,8 +1070,12 @@ function scrapeNewBlueprintStore(found) {
   }
   // As in the old store: the open blueprint only counts while its row is in
   // the list showing (a filter can hide it with the sheet still open).
-  const detailStale = !!detail && !list.some((card) => card.name === detail.name);
-  if (detailStale) detail = null;
+  // A picked row still in the list whose name isn't the sheet's is a layout
+  // change, not a leftover: not saved, and reported as unreadable.
+  const card = detail && cardForDetail(list, detail.name);
+  const detailStale = !!detail && !card && !panel.querySelector("button.row[aria-selected='true']");
+  if (card) detail.name = card.name;
+  else detail = null;
   const filtered = !!panel.querySelector('input[type="search"]')?.value.trim()
     || panel.querySelector(".drw[aria-pressed='true']")?.getAttribute("aria-label") !== "All categories"
     || (panel.querySelector(".seg.fitsec button[aria-pressed='true']")?.textContent.trim() || "All") !== "All";
@@ -1296,8 +1309,10 @@ function scrapeBlueprintStore() {
   // still show one whose card the new filter has hidden. Its materials only
   // count when it matches a card in the list showing - otherwise it isn't
   // what the player has selected, so it isn't saved or announced.
-  const detailStale = !!detail && !list.some((card) => card.name === detail.name);
-  if (detailStale) detail = null;
+  const card = detail && cardForDetail(list, detail.name);
+  const detailStale = !!detail && !card;
+  if (card) detail.name = card.name;
+  else detail = null;
   // Filters that match nothing leave the list empty, but the game keeps the
   // last blueprint open beside it - nothing to read, so nothing is saved
   // (that old blueprint isn't re-announced) and it isn't an unreadable store.
